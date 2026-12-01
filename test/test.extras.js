@@ -325,6 +325,24 @@ describe('extras', function () {
       });
     });
 
+    it('should add a picture used in the alternative text and by imageSize once', function (done) {
+      var _body = placeholderDrawing('{d.photo}') + para('{d.photo:imageSize(50)}') + placeholderDrawing('{d.other}');
+      renderDocx(_body, { photo : DATA_URI_A, other : DATA_URI_B }, {}, function (err, files, xml) {
+        assert.equal(err, null);
+        var _media = Object.keys(files).filter(function (name) {
+          return name.startsWith('word/media/carbone-');
+        });
+        assert.equal(_media.length, 2, _media.join(', '));
+        var _rels = files['word/_rels/document.xml.rels'].toString();
+        assert.equal(count(_rels, 'Target="media/carbone-'), 2, _rels);
+        var _embeds = xml.match(/r:embed="[^"]+"/g);
+        assert.equal(_embeds.length, 3);
+        assert.equal(_embeds[0], _embeds[1]);
+        assert.notEqual(_embeds[0], _embeds[2]);
+        done();
+      });
+    });
+
     it('should keep the template box when the size of the picture cannot be read', function (done) {
       var _body = placeholderDrawing('{d.img}');
       renderDocx(_body, { img : 'data:image/png;base64,bm90IGEgcGljdHVyZQ==' }, {}, function (err, files, xml) {
