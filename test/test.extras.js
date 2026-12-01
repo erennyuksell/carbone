@@ -2,7 +2,7 @@ var assert = require('assert');
 var fs = require('fs');
 var os = require('os');
 var path = require('path');
-var yazl = require('yazl');
+var yazl = require('@carboneio/yazl');
 var yauzl = require('yauzl');
 var carbone = require('../lib/index');
 
