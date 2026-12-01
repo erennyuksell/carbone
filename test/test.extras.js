@@ -36,7 +36,7 @@ function placeholderDrawing (marker) {
     + '</pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>';
 }
 
-function buildDocx (bodyXml, callback) {
+function buildDocx (bodyXml, callback, extraRelationships) {
   var _zip = new yazl.ZipFile();
   _zip.addBuffer(Buffer.from('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
     + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
@@ -55,7 +55,7 @@ function buildDocx (bodyXml, callback) {
   _zip.addBuffer(Buffer.from('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
     + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
     + '<Relationship Id="rId9" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/placeholder.png"/>'
-    + '</Relationships>'), 'word/_rels/document.xml.rels');
+    + (extraRelationships || '') + '</Relationships>'), 'word/_rels/document.xml.rels');
   _zip.addBuffer(Buffer.from(PNG_A, 'base64'), 'word/media/placeholder.png');
   _zip.end();
   var _chunks = [];
@@ -132,7 +132,7 @@ function unzip (buffer, callback) {
 var tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'carbone-extras-'));
 var templateCount = 0;
 
-function renderDocx (bodyXml, data, options, callback) {
+function renderDocx (bodyXml, data, options, callback, extraRelationships) {
   buildDocx(bodyXml, function (docx) {
     var _templatePath = path.join(tempDir, 'template' + (templateCount++) + '.docx');
     fs.writeFileSync(_templatePath, docx);
@@ -147,7 +147,36 @@ function renderDocx (bodyXml, data, options, callback) {
         callback(null, files, files['word/document.xml'].toString());
       });
     });
+  }, extraRelationships);
+}
+
+function buildOdt (bodyXml, callback) {
+  var _zip = new yazl.ZipFile();
+  _zip.addBuffer(Buffer.from('application/vnd.oasis.opendocument.text'), 'mimetype', { compress : false });
+  _zip.addBuffer(Buffer.from('<?xml version="1.0" encoding="UTF-8"?>'
+    + '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" '
+    + 'xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" '
+    + 'xmlns:xlink="http://www.w3.org/1999/xlink" office:version="1.2"><office:body><office:text>' + bodyXml + '</office:text></office:body></office:document-content>'), 'content.xml');
+  _zip.addBuffer(Buffer.from('<?xml version="1.0" encoding="UTF-8"?>'
+    + '<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.2">'
+    + '<manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.text"/>'
+    + '<manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/>'
+    + '<manifest:file-entry manifest:full-path="Pictures/placeholder.png" manifest:media-type="image/png"/>'
+    + '</manifest:manifest>'), 'META-INF/manifest.xml');
+  _zip.addBuffer(Buffer.from(PNG_A, 'base64'), 'Pictures/placeholder.png');
+  _zip.end();
+  var _chunks = [];
+  _zip.outputStream.on('data', function (chunk) {
+    _chunks.push(chunk);
   });
+  _zip.outputStream.on('end', function () {
+    callback(Buffer.concat(_chunks));
+  });
+}
+
+function odtFrame (marker) {
+  return '<text:p><draw:frame draw:name="photo" svg:width="2cm" svg:height="2cm"><draw:image xlink:href="Pictures/placeholder.png" draw:mime-type="image/png"/>'
+    + '<svg:title>' + marker + '</svg:title></draw:frame></text:p>';
 }
 
 function count (text, search) {
@@ -247,6 +276,34 @@ describe('extras', function () {
       });
     });
 
+    // each case runs in a child process: a column drop that never ends would block this one
+    function dropInChild (documentXml) {
+      var _script = 'var drop = require(' + JSON.stringify(path.join(__dirname, '..', 'lib', 'extras', 'drop')) + ');'
+        + 'process.stdout.write(drop.dropInDocx(' + JSON.stringify(documentXml) + ', "abc"));';
+      var _result = require('child_process').spawnSync(process.execPath, ['-e', _script], { encoding : 'utf8', timeout : 10000 });
+      assert.equal(_result.signal, null, 'dropInDocx did not end');
+      assert.equal(_result.status, 0, _result.stderr);
+      return _result.stdout;
+    }
+
+    it('should end when a dropped cell writes its span with a leading zero', function () {
+      var _table = '<w:tbl><w:tblGrid><w:gridCol w:w="3000"/><w:gridCol w:w="3000"/></w:tblGrid>'
+        + '<w:tr><w:tc><w:tcPr><w:gridSpan w:val="02"/></w:tcPr><w:p><w:r><w:t>a:dropabc(tc)</w:t></w:r></w:p></w:tc></w:tr>'
+        + '<w:tr><w:tc><w:tcPr/><w:p><w:r><w:t>b</w:t></w:r></w:p></w:tc><w:tc><w:tcPr/><w:p><w:r><w:t>c</w:t></w:r></w:p></w:tc></w:tr></w:tbl>';
+      var _result = dropInChild('<w:body>' + _table + '</w:body>');
+      assert.ok(!_result.includes(':dropabc'), _result);
+      assert.ok(!_result.includes('<w:t>a'), _result);
+      assert.equal(count(_result, '<w:gridCol '), 0, _result);
+    });
+
+    it('should end when a column marker sits between the rows of a table nested in a cell', function () {
+      var _inner = '<w:tbl><w:tblGrid><w:gridCol w:w="1000"/></w:tblGrid><w:tr><w:tc><w:tcPr/><w:p><w:r><w:t>x</w:t></w:r></w:p></w:tc></w:tr><w:t>:dropabc(tc)</w:t></w:tbl>';
+      var _outer = '<w:tbl><w:tblGrid><w:gridCol w:w="3000"/><w:gridCol w:w="3000"/></w:tblGrid>'
+        + '<w:tr><w:tc><w:tcPr/>' + _inner + '<w:p/></w:tc><w:tc><w:tcPr/><w:p><w:r><w:t>y</w:t></w:r></w:p></w:tc></w:tr></w:tbl>';
+      var _result = dropInChild('<w:body>' + _outer + '</w:body>');
+      assert.equal(_result, '<w:body>' + _outer.replace(':dropabc(tc)', '') + '</w:body>');
+    });
+
     it('should remove a table column and keep the order of runs in other cells', function (done) {
       var _mixed = '<w:tc><w:tcPr/><w:p><w:r><w:t>A</w:t></w:r><w:hyperlink r:id="rId5"><w:r><w:t>B</w:t></w:r></w:hyperlink><w:r><w:t>C</w:t></w:r></w:p></w:tc>';
       var _body = '<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/></w:tblGrid>'
@@ -340,6 +397,56 @@ describe('extras', function () {
         assert.equal(_embeds[0], _embeds[1]);
         assert.notEqual(_embeds[0], _embeds[2]);
         done();
+      });
+    });
+
+    it('should give new pictures ids the template does not use, in both passes', function (done) {
+      // the template already holds rIdCarboneImg1, rIdCarboneImg01 and rIdCarboneImg3: the first free
+      // id is 2, and the imageSize pass, which runs after, must see it taken and use 4
+      var _taken = ['rIdCarboneImg1', 'rIdCarboneImg01', 'rIdCarboneImg3'].map(function (id) {
+        return '<Relationship Id="' + id + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/placeholder.png"/>';
+      }).join('');
+      var _body = placeholderDrawing('{d.photo}') + para('{d.logo:imageSize(20)}');
+      renderDocx(_body, { photo : DATA_URI_A, logo : DATA_URI_B }, {}, function (err, files, xml) {
+        assert.equal(err, null);
+        var _rels = files['word/_rels/document.xml.rels'].toString();
+        var _ids = _rels.match(/Id="[^"]+"/g);
+        assert.equal(new Set(_ids).size, _ids.length, 'duplicate relationship ids ' + _ids);
+        assert.deepEqual(xml.match(/r:embed="[^"]+"/g), ['r:embed="rIdCarboneImg2"', 'r:embed="rIdCarboneImg4"']);
+        assert.equal(count(_rels, 'Id="rIdCarboneImg2"'), 1, _rels);
+        assert.equal(count(_rels, 'Id="rIdCarboneImg4"'), 1, _rels);
+        done();
+      }, _taken);
+    });
+
+    it('should add each picture of an OpenDocument text to the manifest once, in order', function (done) {
+      buildOdt(odtFrame('{d.rows[i].img}') + odtFrame('{d.rows[i+1].img}'), function (odt) {
+        var _templatePath = path.join(tempDir, 'template' + (templateCount++) + '.odt');
+        fs.writeFileSync(_templatePath, odt);
+        var _data = { rows : [{ img : DATA_URI_A }, { img : DATA_URI_B }, { img : DATA_URI_A }] };
+        carbone.render(_templatePath, _data, {}, function (err, result) {
+          assert.equal(err, null);
+          unzip(result, function (err, files) {
+            assert.equal(err, null);
+            var _content = files['content.xml'].toString();
+            var _manifest = files['META-INF/manifest.xml'].toString();
+            var _hrefs = _content.match(/xlink:href="[^"]+"/g).map(function (href) {
+              return href.slice(12, -1);
+            });
+            assert.equal(_hrefs.length, 3);
+            assert.equal(_hrefs[0], _hrefs[2]);
+            assert.notEqual(_hrefs[0], _hrefs[1]);
+            var _entries = _manifest.match(/manifest:full-path="Pictures\/carbone-[^"]+"/g).map(function (entry) {
+              return entry.slice(20, -1);
+            });
+            assert.deepEqual(_entries, [_hrefs[0], _hrefs[1]]);
+            _entries.forEach(function (entry) {
+              assert.ok(files[entry], 'missing ' + entry);
+            });
+            assert.ok(!_content.includes('data:image'), 'data URI left in the document');
+            done();
+          });
+        });
       });
     });
 

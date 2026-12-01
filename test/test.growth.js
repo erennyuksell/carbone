@@ -38,6 +38,11 @@ describe('growth', function () {
     assert.ok(_measured.growth < _measured.maxGrowth, JSON.stringify(_measured));
   });
 
+  it('should remove a column from each of n tables in linear time', function () {
+    var _measured = growthOf('dropColumnTables');
+    assert.ok(_measured.growth < _measured.maxGrowth, JSON.stringify(_measured));
+  });
+
   it('should remove n dropped rows of a sheet in linear time', function () {
     var _measured = growthOf('dropRow');
     assert.ok(_measured.growth < _measured.maxGrowth, JSON.stringify(_measured));
