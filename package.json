@@ -1,7 +1,7 @@
 {
   "name": "carbone",
   "description": "Fast, Simple and Powerful report generator. Injects JSON and produces PDF, DOCX, XLSX, ODT, PPTX, ODS, ...!",
-  "version": "3.8.2",
+  "version": "3.9.2",
   "bin": "bin/carbone",
   "main": "./lib",
   "author": "David Grelaud",
@@ -21,18 +21,21 @@
     "test": "./node_modules/.bin/mocha test --timeout 100000 --exit",
     "lint": "eslint ./lib/**.js ./test/**.js ./formatters/**.js",
     "lint:fix": "eslint ./lib/**.js ./test/**.js ./formatters/**.js --fix",
-    "postpublish": "PACKAGE_VERSION=$(cat package.json | grep \\\"version\\\" | head -1 | awk -F: '{ print $2 }' | sed 's/[\",]//g' | tr -d '[[:space:]]') && git tag $PACKAGE_VERSION && git push origin $PACKAGE_VERSION && git push github-origin $PACKAGE_VERSION"
+    "postpublish": "git tag $npm_package_version && git push origin $npm_package_version"
   },
   "dependencies": {
-    "dayjs": "=1.11.20",
+    "@carboneio/yazl": "=3.3.2",
+    "dayjs": "=1.11.23",
     "debug": "=4.4.3",
     "image-size": "2.0.4",
     "which": "=6.0.1",
-    "yauzl": "=2.10.0",
-    "yazl": "=2.5.1"
+    "yauzl": "=3.4.0"
   },
   "devDependencies": {
     "mocha": "=9.2.2"
+  },
+  "overrides": {
+    "yargs": "=16.2.2"
   },
   "engines": {
     "node": ">= 12.14.0"
