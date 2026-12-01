@@ -85,7 +85,9 @@ function generator (seed) {
     var _properties = ['<w:rPr><w:sz w:val="20"/><w:color w:val="000000"/></w:rPr>', '<w:rPr/>', ''][random(3)];
     var _run = '<w:r>' + _properties + '<w:t>t' + markers(kind) + 'x' + markers(kind) + '</w:t>';
     if (depth < 2 && random(6) === 0) {
-      _run += '<w:drawing><wps:txbx><w:txbxContent>' + paragraph(kind, depth + 1) + '</w:txbxContent></wps:txbx></w:drawing>';
+      // a text box holds a paragraph or a table: a table in a run is inside a paragraph
+      var _content = random(3) === 0 ? table(kind, depth + 1) + '<w:p/>' : paragraph(kind, depth + 1);
+      _run += '<w:drawing><wps:txbx><w:txbxContent>' + _content + '</w:txbxContent></wps:txbx></w:drawing>';
     }
     return _run + '<w:t>y' + markers(kind) + '</w:t></w:r>';
   }
@@ -113,9 +115,11 @@ function generator (seed) {
       }
       _table += '</w:tr>';
     }
-    return _table + '</w:tbl>';
+    // a marker between the rows has no row or cell around it: its paragraph is outside the table
+    return _table + (random(5) === 0 ? '<w:t>' + markers(kind) + '</w:t>' : '') + '</w:tbl>';
   }
   return {
+    random   : random,
     document : function (kind) {
       _density = [2, 4, 12, 40][random(4)];
       var _body = '';
@@ -137,6 +141,32 @@ function generator (seed) {
 
 describe('extras in one pass', function () {
   var SEEDS = 3000;
+
+  it('should apply edits given in any order as applying them one by one from the end', function () {
+    for (var seed = 1; seed <= SEEDS; seed++) {
+      var _random = generator(seed).random;
+      var _text = 'abcdefghijklmnopqrstuvwxyz0123456789'.slice(0, _random(30) + 1);
+      var _edits = [];
+      for (var _position = 0; _position <= _text.length;) {
+        var _length = _random(3);
+        if (_position + _length > _text.length) {
+          break;
+        }
+        if (_random(2) === 0) {
+          _edits.push({ start : _position, end : _position + _length, text : ['', 'X', 'YZ'][_random(3)] });
+        }
+        _position += _length + (_length === 0 ? 1 : _random(2));
+      }
+      var _shuffled = _edits.slice().sort(function () {
+        return _random(3) - 1;
+      });
+      var _expected = _text;
+      _edits.slice().reverse().forEach(function (edit) {
+        _expected = _expected.slice(0, edit.start) + edit.text + _expected.slice(edit.end);
+      });
+      assert.equal(xml.applyEdits(_text, _shuffled), _expected, 'seed ' + seed + ': ' + JSON.stringify(_edits));
+    }
+  });
 
   it('should remove the same elements as drop markers handled one by one', function () {
     for (var seed = 1; seed <= SEEDS; seed++) {

@@ -101,6 +101,17 @@ function tableWithDroppedColumn (count) {
   return '<w:document><w:body><w:tbl><w:tblGrid><w:gridCol w:w="3000"/><w:gridCol w:w="3000"/></w:tblGrid>' + _rows.join('') + '</w:tbl></w:body></w:document>';
 }
 
+// n tables, the first column of each dropped: one table per building of a report
+function tablesWithDroppedColumn (count) {
+  var _tables = [];
+  for (var i = 0; i < count; i++) {
+    _tables.push('<w:tbl><w:tblGrid><w:gridCol w:w="3000"/><w:gridCol w:w="3000"/></w:tblGrid>'
+      + '<w:tr><w:tc><w:tcPr/><w:p><w:r><w:t>a ' + i + ':drop' + MARKER + '(tc)</w:t></w:r></w:p></w:tc>'
+      + '<w:tc><w:tcPr/><w:p><w:r><w:t>b ' + i + '</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p/>');
+  }
+  return '<w:document><w:body>' + _tables.join('') + '</w:body></w:document>';
+}
+
 function sheetRows (count) {
   var _rows = [];
   for (var i = 0; i < count; i++) {
@@ -151,6 +162,13 @@ var CASES = {
   dropColumn : {
     short : 400,
     build : tableWithDroppedColumn,
+    run   : function (input, done) {
+      drop.dropInDocx(input, MARKER);
+      done();
+    }
+  },
+  dropColumnTables : {
+    build : tablesWithDroppedColumn,
     run   : function (input, done) {
       drop.dropInDocx(input, MARKER);
       done();
