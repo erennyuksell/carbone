@@ -276,6 +276,34 @@ describe('extras', function () {
       });
     });
 
+    // each case runs in a child process: a column drop that never ends would block this one
+    function dropInChild (documentXml) {
+      var _script = 'var drop = require(' + JSON.stringify(path.join(__dirname, '..', 'lib', 'extras', 'drop')) + ');'
+        + 'process.stdout.write(drop.dropInDocx(' + JSON.stringify(documentXml) + ', "abc"));';
+      var _result = require('child_process').spawnSync(process.execPath, ['-e', _script], { encoding : 'utf8', timeout : 10000 });
+      assert.equal(_result.signal, null, 'dropInDocx did not end');
+      assert.equal(_result.status, 0, _result.stderr);
+      return _result.stdout;
+    }
+
+    it('should end when a dropped cell writes its span with a leading zero', function () {
+      var _table = '<w:tbl><w:tblGrid><w:gridCol w:w="3000"/><w:gridCol w:w="3000"/></w:tblGrid>'
+        + '<w:tr><w:tc><w:tcPr><w:gridSpan w:val="02"/></w:tcPr><w:p><w:r><w:t>a:dropabc(tc)</w:t></w:r></w:p></w:tc></w:tr>'
+        + '<w:tr><w:tc><w:tcPr/><w:p><w:r><w:t>b</w:t></w:r></w:p></w:tc><w:tc><w:tcPr/><w:p><w:r><w:t>c</w:t></w:r></w:p></w:tc></w:tr></w:tbl>';
+      var _result = dropInChild('<w:body>' + _table + '</w:body>');
+      assert.ok(!_result.includes(':dropabc'), _result);
+      assert.ok(!_result.includes('<w:t>a'), _result);
+      assert.equal(count(_result, '<w:gridCol '), 0, _result);
+    });
+
+    it('should end when a column marker sits between the rows of a table nested in a cell', function () {
+      var _inner = '<w:tbl><w:tblGrid><w:gridCol w:w="1000"/></w:tblGrid><w:tr><w:tc><w:tcPr/><w:p><w:r><w:t>x</w:t></w:r></w:p></w:tc></w:tr><w:t>:dropabc(tc)</w:t></w:tbl>';
+      var _outer = '<w:tbl><w:tblGrid><w:gridCol w:w="3000"/><w:gridCol w:w="3000"/></w:tblGrid>'
+        + '<w:tr><w:tc><w:tcPr/>' + _inner + '<w:p/></w:tc><w:tc><w:tcPr/><w:p><w:r><w:t>y</w:t></w:r></w:p></w:tc></w:tr></w:tbl>';
+      var _result = dropInChild('<w:body>' + _outer + '</w:body>');
+      assert.equal(_result, '<w:body>' + _outer.replace(':dropabc(tc)', '') + '</w:body>');
+    });
+
     it('should remove a table column and keep the order of runs in other cells', function (done) {
       var _mixed = '<w:tc><w:tcPr/><w:p><w:r><w:t>A</w:t></w:r><w:hyperlink r:id="rId5"><w:r><w:t>B</w:t></w:r></w:hyperlink><w:r><w:t>C</w:t></w:r></w:p></w:tc>';
       var _body = '<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/></w:tblGrid>'
