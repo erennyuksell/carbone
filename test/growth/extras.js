@@ -1,6 +1,6 @@
 /**
- * Measures how the time spent placing pictures grows with their number, in a process of its own:
- * `node test/growth/pictures.js <docx|imageSize|odt>` prints { short, long, growth } as JSON.
+ * Measures how the time the extra formatters take grows with the number of pictures or markers, in
+ * a process of its own: `node test/growth/extras.js <case>` prints { short, long, growth } as JSON.
  *
  * The test compares the CPU time of the same work for n and 8n pictures instead of a time limit,
  * so a slow or busy machine cannot fail it: work that stays linear grows about 8 times, quadratic
@@ -9,9 +9,10 @@
  * of the whole test suite makes the garbage collector slow the long run down more than the short one.
  */
 var image = require('../../lib/extras/image');
+var drop = require('../../lib/extras/drop');
+var font = require('../../lib/extras/font');
 
 var SHORT = 100;
-var LONG = 8 * SHORT;
 var MAX_GROWTH = 20;
 var ATTEMPTS = 5;
 var MIN_SHORT_MS = 20;
@@ -80,6 +81,34 @@ function altTextOdt (count) {
   ] } };
 }
 
+var MARKER = 'abc';
+
+function paragraphs (count, text) {
+  var _paragraphs = [];
+  for (var i = 0; i < count; i++) {
+    _paragraphs.push('<w:p w:rsidR="00AB12CD"><w:r><w:rPr><w:sz w:val="20"/></w:rPr><w:t xml:space="preserve">row ' + i + ' ' + text(i) + '</w:t></w:r></w:p>');
+  }
+  return '<w:document><w:body>' + _paragraphs.join('') + '</w:body></w:document>';
+}
+
+// A table of n rows whose first column is dropped: the column is removed from every row
+function tableWithDroppedColumn (count) {
+  var _rows = [];
+  for (var i = 0; i < count; i++) {
+    _rows.push('<w:tr><w:tc><w:tcPr/><w:p><w:r><w:t>a ' + i + (i === 0 ? ':drop' + MARKER + '(tc)' : '') + '</w:t></w:r></w:p></w:tc>'
+      + '<w:tc><w:tcPr/><w:p><w:r><w:t>b ' + i + '</w:t></w:r></w:p></w:tc></w:tr>');
+  }
+  return '<w:document><w:body><w:tbl><w:tblGrid><w:gridCol w:w="3000"/><w:gridCol w:w="3000"/></w:tblGrid>' + _rows.join('') + '</w:tbl></w:body></w:document>';
+}
+
+function sheetRows (count) {
+  var _rows = [];
+  for (var i = 0; i < count; i++) {
+    _rows.push('<row r="' + (i + 1) + '"><c r="A' + (i + 1) + '" t="inlineStr"><is><t>v ' + i + (i % 2 === 1 ? ':drop' + MARKER + '(row)' : '') + '</t></is></c></row>');
+  }
+  return '<worksheet><sheetData>' + _rows.join('') + '</sheetData></worksheet>';
+}
+
 var CASES = {
   docx : {
     build : altTextDocx,
@@ -105,6 +134,46 @@ var CASES = {
       image.replaceAltTextPicturesInOdt(input.report);
       done();
     }
+  },
+  // every other paragraph of a loop is dropped
+  drop : {
+    build : function (count) {
+      return paragraphs(count, function (i) {
+        return i % 2 === 1 ? ':drop' + MARKER + '(p)' : '';
+      });
+    },
+    run : function (input, done) {
+      drop.dropInDocx(input, MARKER);
+      done();
+    }
+  },
+  // the copy per row is small next to the linear work at 100 rows: 400 make it the larger part
+  dropColumn : {
+    short : 400,
+    build : tableWithDroppedColumn,
+    run   : function (input, done) {
+      drop.dropInDocx(input, MARKER);
+      done();
+    }
+  },
+  dropRow : {
+    build : sheetRows,
+    run   : function (input, done) {
+      drop.dropInXlsx(input, MARKER);
+      done();
+    }
+  },
+  // every other paragraph of a loop is red
+  font : {
+    build : function (count) {
+      return paragraphs(count, function (i) {
+        return i % 2 === 1 ? ':fontColor' + MARKER + '(FF0000)' : '';
+      });
+    },
+    run : function (input, done) {
+      font.styleRunsInDocx(input, MARKER);
+      done();
+    }
   }
 };
 
@@ -116,21 +185,32 @@ function measure (work, count, repeats, callback) {
     _inputs.push(work.build(count));
   }
   var _started = cpuMs();
-  var _next = function (index) {
-    if (index === repeats) {
-      return callback(cpuMs() - _started);
+  var _index = 0;
+  // a loop, not a callback per run: work that calls back at once would nest one call per run
+  var _next = function () {
+    while (_index < repeats) {
+      var _sync = true;
+      var _calledBack = false;
+      work.run(_inputs[_index++], function () {
+        _calledBack = true;
+        if (_sync === false) {
+          _next();
+        }
+      });
+      _sync = false;
+      if (_calledBack === false) {
+        return;
+      }
     }
-    work.run(_inputs[index], function () {
-      _next(index + 1);
-    });
+    callback(cpuMs() - _started);
   };
-  _next(0);
+  _next();
 }
 
 // Repeat the short run until it takes MIN_SHORT_MS, so a clock that moves in steps of a
 // millisecond cannot make the ratio; the long run repeats the same count
 function repeatsFor (work, repeats, callback) {
-  measure(work, SHORT, repeats, function (ms) {
+  measure(work, work.short || SHORT, repeats, function (ms) {
     if (ms >= MIN_SHORT_MS || repeats >= 1024) {
       return callback(repeats);
     }
@@ -141,14 +221,14 @@ function repeatsFor (work, repeats, callback) {
 function main () {
   var _work = CASES[process.argv[2]];
   if (_work === undefined) {
-    throw new Error('usage: node test/growth/pictures.js <' + Object.keys(CASES).join('|') + '>');
+    throw new Error('usage: node test/growth/extras.js <' + Object.keys(CASES).join('|') + '>');
   }
   repeatsFor(_work, 1, function (repeats) {
     var _best = { short : Infinity, long : Infinity };
     var _attempt = function (index) {
-      measure(_work, SHORT, repeats, function (shortMs) {
+      measure(_work, _work.short || SHORT, repeats, function (shortMs) {
         _best.short = Math.min(_best.short, shortMs);
-        measure(_work, LONG, repeats, function (longMs) {
+        measure(_work, 8 * (_work.short || SHORT), repeats, function (longMs) {
           _best.long = Math.min(_best.long, longMs);
           var _growth = _best.long / Math.max(_best.short, 0.05);
           // only broken code takes this long, and the first short run was cold: never stop on it
