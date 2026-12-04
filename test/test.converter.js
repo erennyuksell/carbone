@@ -678,7 +678,12 @@ describe('Converter', function () {
     it('should not give the secrets of the parent process to LibreOffice and Python', function (done) {
       process.env.CARBONE_TEST_SECRET = 'not-for-libreoffice';
       converter.init({ factories : 1, startFactory : true, tempPath : tempPath }, function (factories) {
-        assert.strictEqual(_spawned.length, 2);
+        // LibreOffice ends with code 81 on its first start with a new profile (it set the profile up and asks for a
+        // restart), and the factory starts LibreOffice and Python again: 2 or 4 processes, every one checked
+        assert.ok(_spawned.length === 2 || _spawned.length === 4, _spawned.length + ' processes started');
+        assert.strictEqual(_spawned.filter(function (spawned) {
+          return /python/i.test(path.basename(spawned.command));
+        }).length, _spawned.length / 2, 'one Python process for each LibreOffice');
         _spawned.forEach(function (spawned) {
           assert.ok(spawned.options.env.PATH, spawned.command + ' gets PATH');
           assert.strictEqual(spawned.options.env.CARBONE_TEST_SECRET, undefined, spawned.command + ' does not get the secret');
