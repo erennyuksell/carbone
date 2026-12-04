@@ -450,6 +450,95 @@ describe('extras', function () {
       });
     });
 
+    it('should print a picture given by name in the option pictures like the same picture as a data URI', function (done) {
+      var _body = placeholderDrawing('{d.rows[i].img}') + placeholderDrawing('{d.rows[i+1].img}');
+      var _named = { rows : [{ img : 'picture:a' }, { img : 'picture:b' }, { img : 'picture:a' }] };
+      // a Buffer sent to another process arrives as a Uint8Array
+      var _pictures = { a : Buffer.from(PNG_A, 'base64'), b : new Uint8Array(Buffer.from(PNG_B, 'base64')) };
+      renderDocx(_body, { rows : [{ img : DATA_URI_A }, { img : DATA_URI_B }, { img : DATA_URI_A }] }, {}, function (err, uriFiles, uriXml) {
+        assert.equal(err, null);
+        renderDocx(_body, _named, { pictures : _pictures }, function (err, files, xml) {
+          assert.equal(err, null);
+          assert.equal(xml, uriXml);
+          assert.ok(!xml.includes('picture:'), 'name left in the document');
+          var _media = Object.keys(files).filter(function (name) {
+            return name.startsWith('word/media/carbone-');
+          }).map(function (name) {
+            return files[name].toString('base64');
+          }).sort();
+          assert.deepEqual(_media, [PNG_A, PNG_B].sort());
+          assert.equal(count(files['word/_rels/document.xml.rels'].toString(), 'Target="media/carbone-'), 2);
+          done();
+        });
+      });
+    });
+
+    it('should return an error for a picture name the option pictures does not give', function (done) {
+      renderDocx(placeholderDrawing('{d.img}'), { img : 'picture:missing' }, { pictures : { other : Buffer.from(PNG_A, 'base64') } }, function (err) {
+        assert.ok(err instanceof Error, 'expected an error');
+        assert.ok(err.message.includes('"missing"'), err.message);
+        done();
+      });
+    });
+
+    it('should return an error when the bytes given for a name are not a picture', function (done) {
+      renderDocx(placeholderDrawing('{d.img}'), { img : 'picture:text' }, { pictures : { text : Buffer.from('not a picture') } }, function (err) {
+        assert.ok(err instanceof Error, 'expected an error');
+        assert.ok(err.message.includes('"text"'), err.message);
+        done();
+      });
+    });
+
+    it('should print a picture given by name in an OpenDocument text', function (done) {
+      buildOdt(odtFrame('{d.img}'), function (odt) {
+        var _templatePath = path.join(tempDir, 'template' + (templateCount++) + '.odt');
+        fs.writeFileSync(_templatePath, odt);
+        carbone.render(_templatePath, { img : 'picture:a' }, { pictures : { a : Buffer.from(PNG_B, 'base64') } }, function (err, result) {
+          assert.equal(err, null);
+          unzip(result, function (err, files) {
+            assert.equal(err, null);
+            var _content = files['content.xml'].toString();
+            var _href = /xlink:href="(Pictures\/carbone-[^"]+)"/.exec(_content)[1];
+            assert.equal(files[_href].toString('base64'), PNG_B);
+            assert.ok(files['META-INF/manifest.xml'].toString().includes('manifest:full-path="' + _href + '" manifest:media-type="image/png"'));
+            assert.ok(!_content.includes('picture:'), _content);
+            carbone.render(_templatePath, { img : 'picture:missing' }, {}, function (err) {
+              assert.ok(err instanceof Error, 'expected an error');
+              done();
+            });
+          });
+        });
+      });
+    });
+
+    it('should store pictures in the zip without compressing them again and deflate the rest', function (done) {
+      buildDocx(placeholderDrawing('{d.img}'), function (docx) {
+        var _templatePath = path.join(tempDir, 'template' + (templateCount++) + '.docx');
+        fs.writeFileSync(_templatePath, docx);
+        carbone.render(_templatePath, { img : 'picture:a' }, { pictures : { a : Buffer.from(PNG_A, 'base64') } }, function (err, result) {
+          assert.equal(err, null);
+          yauzl.fromBuffer(result, { lazyEntries : true }, function (err, zipfile) {
+            assert.equal(err, null);
+            var _methods = {};
+            zipfile.readEntry();
+            zipfile.on('entry', function (entry) {
+              _methods[entry.fileName] = entry.compressionMethod;
+              zipfile.readEntry();
+            });
+            zipfile.on('end', function () {
+              Object.keys(_methods).forEach(function (name) {
+                assert.equal(_methods[name], /\.png$/.test(name) ? 0 : 8, name);
+              });
+              assert.ok(Object.keys(_methods).some(function (name) {
+                return name.startsWith('word/media/carbone-');
+              }));
+              done();
+            });
+          });
+        });
+      });
+    });
+
     it('should keep the template box when the size of the picture cannot be read', function (done) {
       var _body = placeholderDrawing('{d.img}');
       renderDocx(_body, { img : 'data:image/png;base64,bm90IGEgcGljdHVyZQ==' }, {}, function (err, files, xml) {
@@ -473,6 +562,19 @@ describe('extras', function () {
         assert.ok(xml.includes('cx="635000" cy="635000"'), xml);
         assert.ok(xml.includes('cx="254000" cy="127000"'), xml);
         done();
+      });
+    });
+
+    it('should insert a picture given by name, and fail on a name the option pictures does not give', function (done) {
+      renderDocx(para('{d.photo:imageSize(50)}'), { photo : 'picture:a' }, { pictures : { a : Buffer.from(PNG_A, 'base64') } }, function (err, files, xml) {
+        assert.equal(err, null);
+        assert.equal(count(xml, '<w:drawing>'), 1, xml);
+        assert.ok(xml.includes('cx="635000" cy="635000"'), xml);
+        renderDocx(para('{d.photo:imageSize(50)}'), { photo : 'picture:missing' }, {}, function (err) {
+          assert.ok(err instanceof Error, 'expected an error');
+          assert.ok(err.message.includes('"missing"'), err.message);
+          done();
+        });
       });
     });
 

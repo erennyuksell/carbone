@@ -46,7 +46,8 @@ Install it from git: `npm install git+https://github.com/erennyuksell/carbone.gi
 | Text style | `fontColor(#FF0000)`, `fontSize(14)`, `fontBold()`, `fontFamily(Arial)`, also with `.path` arguments | DOCX |
 | Async formatters | a formatter added with `addFormatters` may return a promise | all |
 
-Pictures are data URIs (`data:image/png;base64,...`). A picture repeated in a loop shows the picture of each row.
+Pictures are data URIs (`data:image/png;base64,...`) or a name given in the option `pictures` (`picture:<name>`).
+A picture repeated in a loop shows the picture of each row.
 
 PDF export options reach LibreOffice: `convertTo: { formatName: 'pdf', formatOptions: { UseTaggedPDF: false, Watermark: 'DRAFT' } }`.
 Upstream Carbone 3 accepted them but never passed them on. Any option of LibreOffice's `writer_pdf_Export` filter can be
@@ -67,10 +68,14 @@ LibreOffice version gets a new template.
 Render options of the fork, all off by default:
 
 - `imageUrls: true`: `imageSize` also accepts http and https URLs and downloads them (10 s, 20 MB). Leave it off when the data can come from users, otherwise the server requests any address found in the data.
+- `pictures: { <name>: Buffer }`: the bytes of the pictures the data names with `picture:<name>` (letters, digits, `_` and `-`, up to 128). A Uint8Array is accepted too. The data stays small: a monthly report of 500 photos of 94 KB was filled in 105 ms and 233 MB instead of 690 ms and 1,047 MB with data URIs (median of 3, Node 22, macOS). A name the option does not give, or bytes that are not a PNG, JPEG, GIF, BMP, WebP, SVG or TIFF picture, make the render fail.
 - `fontOptions: { fontFamily, fontSize, fontBold }`: change the font written in every run of a Word document.
 - `keepLeadingSpace: true`: a value starting with a space starts with two non-breaking spaces, so Word shows the space.
 - `wrapPrimitiveArrays: true`: `['a', 'b']` becomes `[{ value : 'a' }, { value : 'b' }]`, to loop over it with `{d.list[i].value}`.
 - `trimTrailingParagraphs: true`: remove the empty paragraphs at the end of a Word document (blank lines after the last table, paragraphs left empty by markers). When the content fills the page they push a blank page into the PDF. Paragraphs with a picture, a field, a bookmark or a section break are kept; after a final table one paragraph of 1 point stays.
+
+Pictures already compressed (JPEG, PNG, GIF, WebP) are stored in the document without being deflated again: it takes
+time and saves almost nothing (the report above: 196 ms to deflate, the same 45.8 MB). Upstream Carbone deflates every file.
 
 The formatters write a marker that is handled after rendering. Each render uses its own random marker,
 so text in the data that looks like a formatter (`:drop(p)`, `:imageSize(...)`) is printed as text.
