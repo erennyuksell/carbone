@@ -473,6 +473,20 @@ describe('extras', function () {
       });
     });
 
+    it('should allow spaces around a picture name, as around a data URI, and leave a text that is not a name', function (done) {
+      var _body = placeholderDrawing(' {d.img} ') + placeholderDrawing('picture: logo of the firm');
+      renderDocx(_body, { img : 'picture:a' }, { pictures : { a : Buffer.from(PNG_B, 'base64') } }, function (err, files, xml) {
+        assert.equal(err, null);
+        var _embeds = xml.match(/r:embed="[^"]+"/g);
+        assert.equal(_embeds.length, 2);
+        assert.notEqual(_embeds[0], 'r:embed="rId9"', 'the named picture was not embedded');
+        assert.equal(_embeds[1], 'r:embed="rId9"', 'the template picture was replaced');
+        assert.ok(xml.includes('descr="picture: logo of the firm"'), xml);
+        assert.ok(!xml.includes('picture:a'), xml);
+        done();
+      });
+    });
+
     it('should return an error for a picture name the option pictures does not give', function (done) {
       renderDocx(placeholderDrawing('{d.img}'), { img : 'picture:missing' }, { pictures : { other : Buffer.from(PNG_A, 'base64') } }, function (err) {
         assert.ok(err instanceof Error, 'expected an error');
