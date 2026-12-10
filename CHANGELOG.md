@@ -1,5 +1,7 @@
 
 ### Fork additions (erennyuksell/carbone, on top of v3.9.2)
+  - New render option `outputFile`: the document is streamed to this path while it is zipped and the path is returned
+    instead of a Buffer (only without a conversion and without `renderPrefix`)
   - Fix: Node no longer crashes when the factories are started without LibreOffice installed, and a process that
     cannot be started is retried after 5 seconds instead of in a loop
   - Security: LibreOffice and its Python bridge get only the environment variables they need to run, not the secrets of
