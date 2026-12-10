@@ -2780,6 +2780,73 @@ describe('Carbone', function () {
         done();
       });
     });
+    describe('outputFile', function () {
+      var _dir;
+      beforeEach(function () {
+        _dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'carbone-output-'));
+      });
+      afterEach(function () {
+        fs.rmSync(_dir, { recursive : true, force : true });
+      });
+      function listEntries (zipPathOrBuffer, callback) {
+        var yauzl = require('yauzl');
+        var open = Buffer.isBuffer(zipPathOrBuffer) ? yauzl.fromBuffer : yauzl.open;
+        open(zipPathOrBuffer, { lazyEntries : true }, function (err, zipfile) {
+          if (err) {
+            return callback(err);
+          }
+          var _entries = [];
+          zipfile.on('entry', function (entry) {
+            _entries.push([entry.fileName, entry.crc32, entry.uncompressedSize, entry.compressedSize, entry.compressionMethod, entry.generalPurposeBitFlag]);
+            zipfile.readEntry();
+          });
+          zipfile.on('end', function () {
+            callback(null, _entries);
+          });
+          zipfile.readEntry();
+        });
+      }
+      var data = { field1 : 'field_1', field2 : 'field_2' };
+      it('should stream the report to the given path and return the path: the zip has the same entries as the buffer', function (done) {
+        var _outputFile = path.join(_dir, 'report.docx');
+        carbone.render('test_word_render_A.docx', data, {}, function (err, buffer) {
+          assert.equal(err, null);
+          carbone.render('test_word_render_A.docx', data, { outputFile : _outputFile }, function (err, result) {
+            assert.equal(err, null);
+            assert.strictEqual(result, _outputFile);
+            listEntries(buffer, function (err, fromBuffer) {
+              assert.equal(err, null);
+              listEntries(_outputFile, function (err, fromFile) {
+                assert.equal(err, null);
+                helper.assert(fromFile, fromBuffer);
+                done();
+              });
+            });
+          });
+        });
+      });
+      it('should refuse outputFile with a conversion and write nothing', function (done) {
+        var _outputFile = path.join(_dir, 'report.pdf');
+        carbone.render('test_word_render_A.docx', data, { outputFile : _outputFile, convertTo : 'pdf' }, function (err) {
+          assert.strictEqual(err, 'The option outputFile works only without a conversion and without renderPrefix');
+          assert.strictEqual(fs.existsSync(_outputFile), false);
+          done();
+        });
+      });
+      it('should refuse outputFile with renderPrefix', function (done) {
+        carbone.render('test_word_render_A.docx', data, { outputFile : path.join(_dir, 'a.docx'), renderPrefix : 'p' }, function (err) {
+          assert.strictEqual(err, 'The option outputFile works only without a conversion and without renderPrefix');
+          done();
+        });
+      });
+      it('should return the write error when the path cannot be written', function (done) {
+        carbone.render('test_word_render_A.docx', data, { outputFile : path.join(_dir, 'missing', 'report.docx') }, function (err, result) {
+          assert.strictEqual(err.code, 'ENOENT');
+          assert.strictEqual(result, null);
+          done();
+        });
+      });
+    });
     it('should get debug info if isDebugActive = true', function (done) {
       var data = {
         field1 : 'field_1',

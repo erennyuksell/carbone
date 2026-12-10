@@ -150,6 +150,25 @@ function renderDocx (bodyXml, data, options, callback, extraRelationships) {
   }, extraRelationships);
 }
 
+function zipEntries (zipPathOrBuffer, callback) {
+  var yauzl = require('yauzl');
+  var open = Buffer.isBuffer(zipPathOrBuffer) ? yauzl.fromBuffer : yauzl.open;
+  open(zipPathOrBuffer, { lazyEntries : true }, function (err, zipfile) {
+    if (err) {
+      return callback(err);
+    }
+    var _entries = [];
+    zipfile.on('entry', function (entry) {
+      _entries.push([entry.fileName, entry.crc32, entry.uncompressedSize, entry.compressedSize, entry.compressionMethod, entry.generalPurposeBitFlag]);
+      zipfile.readEntry();
+    });
+    zipfile.on('end', function () {
+      callback(null, _entries);
+    });
+    zipfile.readEntry();
+  });
+}
+
 function buildOdt (bodyXml, callback) {
   var _zip = new yazl.ZipFile();
   _zip.addBuffer(Buffer.from('application/vnd.oasis.opendocument.text'), 'mimetype', { compress : false });
@@ -469,6 +488,42 @@ describe('extras', function () {
           assert.deepEqual(_media, [PNG_A, PNG_B].sort());
           assert.equal(count(files['word/_rels/document.xml.rels'].toString(), 'Target="media/carbone-'), 2);
           done();
+        });
+      });
+    });
+
+    it('should stream a report with pictures given by name to outputFile with the same entries as the buffer, stored and without a data descriptor', function (done) {
+      var _body = placeholderDrawing('{d.rows[i].img}') + placeholderDrawing('{d.rows[i+1].img}');
+      var _data = { rows : [{ img : 'picture:a' }, { img : 'picture:b' }] };
+      var _options = { pictures : { a : Buffer.from(PNG_A, 'base64'), b : Buffer.from(PNG_B, 'base64') } };
+      buildDocx(_body, function (docx) {
+        var _templatePath = path.join(tempDir, 'template' + (templateCount++) + '.docx');
+        var _outputFile = path.join(tempDir, 'output' + (templateCount++) + '.docx');
+        fs.writeFileSync(_templatePath, docx);
+        carbone.render(_templatePath, _data, _options, function (err, buffer) {
+          assert.equal(err, null);
+          carbone.render(_templatePath, _data, Object.assign({ outputFile : _outputFile }, _options), function (err, result) {
+            assert.equal(err, null);
+            assert.equal(result, _outputFile);
+            zipEntries(buffer, function (err, fromBuffer) {
+              assert.equal(err, null);
+              zipEntries(_outputFile, function (err, fromFile) {
+                assert.equal(err, null);
+                assert.deepEqual(fromFile, fromBuffer);
+                var _pictures = fromFile.filter(function (entry) {
+                  return entry[0].startsWith('word/media/carbone-');
+                });
+                assert.equal(_pictures.length, 2);
+                _pictures.forEach(function (entry) {
+                  assert.equal(entry[4], 0, 'picture deflated');
+                });
+                fromFile.forEach(function (entry) {
+                  assert.equal(entry[5] & 8, 0, 'data descriptor on ' + entry[0]);
+                });
+                done();
+              });
+            });
+          });
         });
       });
     });
